@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EV Range Risk Map</title>
+<meta name="referrer" content="no-referrer">
+<!-- Third-party libraries are pinned to exact versions and checked with Subresource Integrity hashes:
+     the browser refuses a file whose content differs from the hash. When you change a version, update
+     its hash here and its URL in the Content Security Policy (LIBRARIES in evmap/web.py). -->
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css"
+      integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK" crossorigin="anonymous">
+<link rel="stylesheet" href="style.css">
+<script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js"
+        integrity="sha384-nXMl9YiLoSG5KBPTFgvxVuIqQQcqIvo0bFrvoEaGJC6r7IibIzF1S36Zbf/sKBtL" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/deck.gl@9.1.0/dist.min.js"
+        integrity="sha384-oIYq6WIbUAkLh+G5kXdkvUvEg5SUHM2mwKW7lvZqD48w0Z72htHrbtMkwJaAqd12" crossorigin="anonymous"></script>
+</head>
+<body>
+<aside id="panel">
+  <header>
+    <h1>EV Range Risk</h1>
+    <p class="sub">Can you get here from a charger <em>and</em> back to one? Each road is colored by the battery you'd have left.</p>
+  </header>
+
+  <section>
+    <h2>Vehicle</h2>
+    <div class="row3">
+      <label>Year<select id="vYear"></select></label>
+      <label>Make<select id="vMake"></select></label>
+    </div>
+    <label>Model<select id="vModel"></select></label>
+    <div class="row3">
+      <label title="Usable battery capacity">Usable kWh<input id="vKwh" type="number" step="0.5"></label>
+      <label title="Battery energy per mile at ~60 mph on flat ground, mild weather">Wh/mi @60<input id="vWh" type="number" step="5"></label>
+      <label title="Curb weight (estimated)">Weight lb<input id="vMass" type="number" step="50"></label>
+    </div>
+    <div class="row3">
+      <label>DC plug<select id="vDc"><option>CCS</option><option>NACS</option><option>CHAdeMO</option><option value="none">No DC</option></select></label>
+      <label class="chk"><input id="vHp" type="checkbox"> Heat pump</label>
+      <label class="chk" title="Can use Tesla Superchargers (NACS), natively or with an adapter"><input id="vSc" type="checkbox"> Tesla SC access</label>
+    </div>
+    <p class="note" id="vNote"></p>
+  </section>
+
+  <section>
+    <h2>Trip</h2>
+    <!-- From chargers: every road scored for charger -> here -> charger. From a start: every road scored for a
+         trip from one point, without charging on the way; no reserve, the colors show what's left -->
+    <div class="seg" id="tMode">
+      <button data-v="map" title="Can you get to each road from a charger and back to one?">From chargers</button>
+      <button data-v="start" title="How far can you get from one place on one charge, and still reach a charger?">From a start</button>
+    </div>
+    <div class="row3">
+      <label id="sSocL" title="Battery when you leave the start">Leave start at %<input id="sSoc" type="number" min="5" max="100" step="5" value="90"></label>
+      <label id="tChargeL" title="State of charge when leaving a DC fast charger">Leave DC at %<input id="tCharge" type="number" min="50" max="100" step="5"></label>
+      <label id="tReserveL" title="Battery you insist on having left when you reach a charger">Reserve %<input id="tReserve" type="number" min="0" max="40" step="1"></label>
+      <label title="Driving speed as a percent of the posted / typical speed">Speed % limit<input id="tSpeed" type="number" min="60" max="120" step="5"></label>
+    </div>
+    <label title="Passengers + cargo">Payload lb<input id="tPayload" type="number" step="50"></label>
+    <div id="startBox" hidden>
+      <p class="note" id="startNote">Click the map to choose where the trip starts.</p>
+      <button id="pickBtn" class="btn wide">Pick start on map</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Temperature</h2>
+    <div class="seg" id="wMode">
+      <button data-v="avg">Typical avg</button><button data-v="cold">Typical daily low</button><button data-v="manual">Manual</button>
+    </div>
+    <div class="row3">
+      <label id="wMonthL">Month<select id="wMonth"></select></label>
+      <label id="wManualL">°F everywhere<input id="wManual" type="number" step="5"></label>
+    </div>
+    <p class="note">Typical values are climate normals at each road's location (mountains run colder): PRISM 1991–2020 in the lower 48, CHELSA 1981–2010 in Alaska, Hawaii and Canada.</p>
+  </section>
+
+  <section>
+    <h2>Chargers</h2>
+    <div class="seg" id="cBy" title="Choose which chargers count by charging level, or by their power rating">
+      <button data-v="level">By level</button><button data-v="power">By power</button>
+    </div>
+    <div id="cPower" hidden>
+      <label title="Chargers rated below this don't count, whatever their level">Minimum power<select id="cMinKw">
+        <option value="1">Any (1 kW+, incl. 120 V)</option><option value="7">7 kW+ (most Level 2)</option>
+        <option value="11">11 kW+</option><option value="19">19 kW+ (fastest Level 2)</option>
+        <option value="50">50 kW+ (all DC fast)</option><option value="100">100 kW+</option>
+        <option value="150">150 kW+</option><option value="250">250 kW+</option><option value="350">350 kW+</option></select></label>
+      <p class="note">Uses each site's highest listed power. Sites without one count as 50 kW (DC fast) or 7.2 kW (Level 2).</p>
+    </div>
+    <!-- by level: a switch per level, with how long you'd wait at Level 2 / Level 1 on the same line.
+         By power hides the switches (and the DC row) but keeps the wait times. -->
+    <div id="cLevels">
+      <div class="lvl" id="cDcRow"><label class="chk"><input id="cDc" type="checkbox"> <span class="dot dc"></span>DC fast</label></div>
+      <div class="lvl"><label class="chk"><input id="cL2" type="checkbox"> <span class="dot l2"></span>Level 2</label>
+        <label class="dwell" title="How long you'd wait at a Level 2 charger">wait<select id="cL2h">
+          <option value="1">1 hour</option><option value="2">2 hours</option><option value="4">4 hours</option>
+          <option value="8">8 hours</option><option value="99">Overnight (full)</option></select></label></div>
+      <div class="lvl"><label class="chk"><input id="cL1" type="checkbox"> <span class="dot l1"></span>Level 1 (120 V)</label>
+        <label class="dwell" title="How long you'd wait on a 120 V outlet">wait<select id="cL1h">
+          <option value="8">8 hours</option><option value="12">12 hours</option><option value="24">24 hours</option></select></label></div>
+    </div>
+    <label class="chk"><input id="cRestricted" type="checkbox"> Include restricted / private (dealers, hotel guests, fleets)</label>
+    <label class="chk" title="AFDC marks some sites 'temporarily unavailable' (broken, under repair). Off = assume they're down."><input id="cTemp" type="checkbox"> Include "temporarily unavailable" sites</label>
+    <label title="Single-port sites can be broken or occupied">Reliability<select id="cRel">
+      <option value="any">Trust any working site</option>
+      <option value="dc2">DC fast sites need 2+ compatible ports</option>
+      <option value="all2">All sites need 2+ compatible ports</option></select></label>
+    <label class="chk"><input id="cShow" type="checkbox"> Show charger markers</label>
+    <p class="note" id="exclNote" hidden><span id="exclCount"></span> · <button id="exclClear" class="link">Use all again</button></p>
+  </section>
+
+  <section>
+    <button id="shotBtn" class="btn primary wide" title="A picture of the map as framed now, with your settings and the key beside it">Generate Screenshot</button>
+  </section>
+
+  <!-- how the page shows things (kept apart from the scenario: changing these never recomputes the map) -->
+  <section>
+    <h2>Settings</h2>
+    <div class="setrow"><span>Distance</span>
+      <div class="seg units" id="uSys" title="Miles or kilometres (temperatures, heights and energy per distance follow: °F / °C, ft / m, Wh/mi / Wh/km)">
+        <button data-v="mi">mi</button><button data-v="km">km</button></div></div>
+    <div class="setrow"><span>Weight</span>
+      <div class="seg units" id="uMass" title="Vehicle weight and payload in pounds or kilograms">
+        <button data-v="lb">lb</button><button data-v="kg">kg</button></div></div>
+    <!-- key colors are turned off for now; to turn them on, restore these two lines and initKeyColors() in app.js
+    <div class="setrow"><span>Key colors</span><button id="kcReset" class="link" hidden>Reset to default</button></div>
+    <div id="keyColors" class="kcgrid"></div>
+    -->
+  </section>
+
+  <footer>Road data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>
+    (ODbL). Chargers: AFDC (U.S. DOE), Open Charge Map, OpenStreetMap. Temperatures: PRISM, CHELSA. Terrain: AWS Terrain Tiles. Vehicles: EPA fueleconomy.gov.
+    Basemap: OpenFreeMap. <a href="licenses.html" target="_blank">Data &amp; licenses</a>.
+    Estimates only—not for navigation.</footer>
+</aside>
+<div id="map"></div>
+<button id="panelToggle" aria-controls="panel" aria-expanded="true" title="Hide settings"><span class="chev" aria-hidden="true"></span></button>
+<div id="rightStack">
+  <div id="key" class="open">
+    <div class="keyHead">
+      <button id="keyToggle" class="keyToggle" aria-expanded="true" title="Collapse key">
+        <span class="mini" aria-hidden="true"></span>
+        <span id="legendTitle">Battery left after the round trip</span>
+        <span class="chev" aria-hidden="true"></span>
+      </button>
+    </div>
+    <div class="keyBody">
+      <div id="legend"></div>
+      <p class="note" id="legendNote"></p>
+    </div>
+    <div class="keyZoom">
+      <button id="zoomOut" class="zbtn" title="Zoom out" aria-label="Zoom out">−</button>
+      <span id="zoomLevel" title="Map zoom level (local streets appear at 10)">Zoom 6.0</span>
+      <button id="zoomIn" class="zbtn" title="Zoom in" aria-label="Zoom in">+</button>
+      <span id="busy" class="busy"></span>
+    </div>
+  </div>
+  <div id="info" hidden></div>
+</div>
+<div id="progress" hidden role="status" aria-live="polite">
+  <div class="track"><div id="progressBar"></div></div>
+  <span id="progressTxt"></span>
+</div>
+<div id="loading">Loading road network…</div>
+<div id="shot" hidden role="dialog" aria-modal="true" aria-label="Screenshot">
+  <div class="box">
+    <img id="shotImg" alt="Screenshot of the map with your settings and the key">
+    <div class="btnrow">
+      <a id="shotSave" class="btn primary">Download PNG</a>
+      <button id="shotClose" class="btn">Close</button>
+    </div>
+  </div>
+</div>
+<div id="mobileNote" hidden role="dialog" aria-modal="true" aria-labelledby="mobileNoteTxt">
+  <div class="box">
+    <p id="mobileNoteTxt">This webpage is not optimized for mobile. Your mileage may vary.</p>
+    <p class="size">Downloads around 180 MB.</p>
+    <button id="mobileGo" class="btn primary">Continue</button>
+  </div>
+</div>
+<script src="compute.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

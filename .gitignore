@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+*.nbi
+*.nbc
+.venv/
+
+# Downloaded and built data (tens of GB; rebuild with the pipeline, see README)
+data/
+
+# Local tool settings
+.claude/
+.vscode/
+.idea/
+
+# Secrets: never commit API keys (the pipeline reads NLR_API_KEY from the environment)
+.env
+*.key
+.env.*
+*.pem
+*.pfx
+*.log

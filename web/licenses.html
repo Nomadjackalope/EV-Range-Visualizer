@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data and licenses · EV Range Risk Map</title>
+<meta name="referrer" content="no-referrer">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="doc">
+<main>
+  <h1>Data and licenses</h1>
+  <p>The EV Range Risk Map estimates how much battery you'd have left on each road. It's an estimate built from the
+    sources below, not a navigation tool. <a href="./">Back to the map</a></p>
+
+  <h2>Road data: OpenStreetMap, under the ODbL</h2>
+  <p>Road data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>.</p>
+  <p>The road network this map computes on is a database derived from OpenStreetMap. That includes the files your browser
+    downloads from this site's <code>data/</code> folder: the routing arrays, the road geometry and the charger list,
+    whose RV parks and some chargers come from OpenStreetMap. That derived database is made available under the
+    <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">Open Database License (ODbL) 1.0</a>.
+    You may copy, share and adapt it, as long as you credit OpenStreetMap and its contributors, keep any adapted
+    database under the ODbL, and don't restrict access to it with technical measures. The folder also holds this notice
+    as <code>data/LICENSE.txt</code>.</p>
+
+  <h2>Other data in the road database</h2>
+  <ul>
+    <li><b>Chargers:</b> <a href="https://afdc.energy.gov/" target="_blank" rel="noopener">Alternative Fuels Data Center</a>,
+      U.S. Department of Energy / National Laboratory of the Rockies (NLR). The data is provided as is, and
+      DOE, NLR and the Alliance operating NLR do not endorse this map. Canadian stations reach AFDC from Natural
+      Resources Canada. Chargers AFDC doesn't
+      list come from <a href="https://openchargemap.org/" target="_blank" rel="noopener">Open Charge Map</a>: its
+      contributors' data under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>;
+      JuiceNet, Greems Technologies, Asynio and Electric Era under
+      <a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noopener">CC0</a>; AddÉnergie
+      Technologies under <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>.
+      The rest come from OpenStreetMap. Each charger's popup names its source.</li>
+    <li><b>Temperatures:</b> PRISM Group, Oregon State University,
+      <a href="https://prism.oregonstate.edu/" target="_blank" rel="noopener">https://prism.oregonstate.edu</a>,
+      1991–2020 normals (lower 48 states), accessed 30 Nov 2026; and
+      <a href="https://chelsa-climate.org/datasets/chelsa_climatologies" target="_blank" rel="noopener">CHELSA</a>
+      v2.1 climatologies, 1981–2010 (Alaska, Hawaii, Canada), released under
+      <a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noopener">CC0 1.0</a>:
+      Karger, D.N. et al. (2017), <i>Climatologies at high resolution for the earth's land surface areas</i>,
+      Scientific Data 4, 170122, <a href="https://doi.org/10.1038/sdata.2017.122" target="_blank" rel="noopener">doi:10.1038/sdata.2017.122</a>;
+      data: Karger, D.N. et al. (2021), EnviDat,
+      <a href="https://www.doi.org/10.16904/envidat.228" target="_blank" rel="noopener">doi:10.16904/envidat.228</a>.</li>
+    <li><b>Elevation:</b> Terrain Tiles was accessed on 30 Nov – 2 Dec 2026 from
+      <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">https://registry.opendata.aws/terrain-tiles</a>.
+      The tiles combine several public sources with their own
+      <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">attributions</a>.
+      The map's hill shading uses the same tiles.</li>
+    <li><b>Vehicles:</b> <a href="https://www.fueleconomy.gov/" target="_blank" rel="noopener">fueleconomy.gov</a>
+      (U.S. EPA and Department of Energy). Battery size, weight and heat pump are estimates.</li>
+  </ul>
+
+  <h2>Basemap</h2>
+  <p><a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a>,
+    <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a>, data from
+    <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>. Your browser
+    loads the basemap from OpenFreeMap and the hill shading from Amazon S3, so those services see your IP address and
+    the area you're viewing.</p>
+
+  <h2>Software</h2>
+  <ul>
+    <li><b>This map's code</b> is free software under the
+      <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener">GNU Affero General Public License
+      v3.0 or later</a>. The scripts this page runs (<code>app.js</code>, <code>compute.js</code>, <code>worker.js</code>)
+      are served as readable source.<!--SOURCE--></li>
+    <li><a href="https://maplibre.org/" target="_blank" rel="noopener">MapLibre GL JS</a> (BSD-3-Clause) and
+      <a href="https://deck.gl/" target="_blank" rel="noopener">deck.gl</a> (MIT).</li>
+  </ul>
+</main>
+</body>
+</html>

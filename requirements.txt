@@ -1,0 +1,11 @@
+# Map server (python server.py)
+numpy==2.2.6
+scipy==1.15.3
+numba==0.68.1
+llvmlite==0.50.0
+
+# Data pipeline (pipeline/*.py) - only needed to rebuild data/build
+requests==2.34.2
+rasterio==1.4.4
+pillow==12.3.0
+osmium==4.3.2
