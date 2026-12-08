@@ -104,7 +104,7 @@ const NOTES = {
 const DEFAULTS = {
   // matched by make and model (labels carry EPA miles, which change with the data); that year, else the newest
   vehicle: { make: 'Tesla', model: 'Model Y Long Range AWD', year: 2026 },
-  trip: { charge_to_pct: 100, reserve_pct: 0, speed_pct: 100, payload_lb: 300 },
+  trip: { charge_to_pct: 80, reserve_pct: 0, speed_pct: 100, payload_lb: 300 },
   weather: { mode: 'avg', month: 1, manual_f: 20 },
   chargers: { by: 'level', min_kw: 50, dc: true, l2: true, l1: false, rv: false, restricted: false, l2_hours: 2, l1_hours: 12,
               rel: 'any', show: true },
