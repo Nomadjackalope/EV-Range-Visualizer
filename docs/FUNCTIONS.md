@@ -287,7 +287,12 @@ Every function in the project: what it does, and how much it matters for securit
 | `build_graph.main.edge_cells` | Temperature grid cell of each directed edge (its midpoint). | None |
 | `build_graph.main.snap` | Attaches chargers to the nearest non-motorway road node (within 1.5 km). The highways build allows 3 km and falls back to motorway nodes. | None |
 | `export_static.main` | Exports the highways build as a static site (`data/static/`): the routing arrays the map-mode kernels read, in gzipped parts, plus a manifest, the geometry, chargers and page. Refuses any array whose values don't survive the smaller type. Writes the ODbL notice to `data/LICENSE.txt`. `--page` only copies the page files; `--source-url` must be an https link. | Low: offline tool on our own build. |
-| `export_static.write_parts` | Gzips bytes in parts of at most 16 MiB raw. | None |
+| `export_static.gzip_parts` / `save_parts` / `write_parts` | Gzip bytes in parts of at most 16 MiB raw; write the parts under names that carry a hash of their contents. | None |
+| `export_static.quantize` / `dequantize` / `rounded` | A rounded input as whole numbers of its step (refusing values that don't fit the stored type), and the float32 the browser makes of them. | None |
+| `export_static.round_inputs` | Gives a Model the export's rounded lengths, climbs and temperatures, for `check_static.py`. | None |
+| `export_static.months_encode` | Temperatures as differences between months, and between a month's low and its mean. | None |
+| `export_static.write_array` | Writes one array plain, as differences, byte-shuffled or both, whichever gzips smallest, after decoding it again to be sure it comes back. Returns its manifest entry. | None |
+| `export_static.geom_arrays` | The drawn lines as node positions plus the vertices in between, refusing a geometry file whose lines don't run between their road pieces' nodes. | None |
 | `export_static.as_type` | Converts an array to its manifest type, stopping if any value changes. | None |
 | `export_static.write_page` | Copies the page files (including `licenses.html`) and writes `_headers` (the server's CSP, with `worker-src 'self'`). With a source URL (or the one saved in `site.json`), adds an escaped link to the project's source to `licenses.html`. | **Low**: the static site's security headers. |
 | `check_static.main` | Computes 14 scenarios (3 of them trips from a start, the browser given the server's snapped start node) with the server's model and with `web/compute.js` under Node (`check_static.js`), and compares every color code, the chargers that count and the legend miles, and for 60 sample roads per scenario what a click shows. | None |
@@ -306,6 +311,8 @@ Every function in the project: what it does, and how much it matters for securit
 | `fetchParts` | Downloads a file's parts and joins them. | Low |
 | `typed` | Typed-array view of downloaded bytes; the size must match the manifest. | Low |
 | `loadArrays` | Downloads every routing array in the manifest, with progress. | Low |
+| `decodeArray` | One manifest array from its bytes: undoes the byte shuffle, the differences and the month differences, and scales stored whole numbers to float32. The size must match the manifest, and the temperature layout and scale are checked. | Low |
+| `addDownArcs` | Rebuilds the downward half of the shortcut hierarchy from the upward arcs after download (the server's `_down_csr`), so those four arrays aren't shipped. Refuses arrays that don't fit each other. | Low |
 | `validate` | Port of `scenario.validate`: ranges, reserve below charge, exclusion list, and a start's battery (its place on the graph is checked by `startNode`). | **Low**: only the visitor's own tab runs it. |
 | `activeStations` | Port of `Model._active_stations`. | Low |
 | `edgeE` / `edgeEnergy` | Port of the energy model, per directed edge. | None |
@@ -357,6 +364,9 @@ Every function in the project: what it does, and how much it matters for securit
 | `fetchBuf` | Downloads a binary file with progress. | Low |
 | `parseGeom` | Reads the binary geometry header and arrays; checks the path starts never decrease and stay within the vertex count. | **Low**: a malformed file throws instead of hanging the tab or allocating gigabytes. |
 | `loadGeom` | Loads the highway geometry. | Low |
+| `buildLite` / `liteTileData` | The highways split into 2° tiles, each tile's lines copied out when it first comes into view. | None |
+| `liteOverview` / `paintOverview` | Zoomed out: a grid overview (one straight line per pair of grid cells a road crosses between, in tiles), colored with the worst code among the road pieces each line stands for. | None |
+| `liteLayers` / `liteClick` / `paintRoads` | The highway layers for the current view (overview tiles or detail tiles in view); a click on the overview opens the nearest real road piece; recoloring marks tiles and overviews to repaint when next drawn. | Low |
 | `mb` (in `loadGeom`) | Bytes → MB text. | None |
 | `tileBox` | Lon/lat box of a tile. | None |
 | `viewBox` | Visible area with padding. | None |
@@ -367,7 +377,6 @@ Every function in the project: what it does, and how much it matters for securit
 | `capTiles` | Drops the oldest off-screen tiles above the memory cap. | **Low**: memory bound. |
 | `dropOffscreenTiles` | Keeps only nearby tiles after a scenario change. | None |
 | `showProgress` / `hideProgress` | Progress bar (text set with `textContent`). | Low |
-| `makeLayerData` | Highway layer data. | None |
 | `layerData` | Stable deck.gl data object per layer (so redraws don't rebuild GPU buffers). | None |
 | `paint` | Colors every vertex from the result codes (a trip's unreachable roads fully transparent). | None |
 | `fillSelect` | Fills a dropdown; values and labels are escaped. | **Medium**: third-party vehicle labels go into HTML. |
@@ -383,7 +392,8 @@ Every function in the project: what it does, and how much it matters for securit
 | `schedule` | Debounces recomputes. | None |
 | `sleep` | Promise timer. | None |
 | `compute` | Posts the scenario as JSON, polls progress, fetches and applies the result; errors shown with `textContent`. On the static site it asks the worker instead. On the From a start tab with no start yet, it clears the colors instead. | **Medium**: talks to the API; must keep sending `application/json`. |
-| `staticFile` | Static site: downloads the geometry or charger list in parts. | Low |
+| `staticFile` | Static site: downloads the charger list (or an older export's geometry file) in parts. | Low |
+| `staticGeom` | Static site: puts the geometry file back together from the node positions, the in-between vertices and the road pieces' nodes. Refuses arrays that don't fit each other or a piece that names an unknown node; `parseGeom` then checks the result. | Low |
 | `startWorker` | Static site: starts the compute worker and routes its messages. | Low |
 | `workerCompute` / `pumpWorker` | Static site: one compute at a time in the worker; a waiting request is dropped when a newer one arrives. | None |
 | `workerExplain` | Static site: asks the worker for a clicked road's routes. | None |
@@ -416,6 +426,6 @@ Every function in the project: what it does, and how much it matters for securit
 | `showInfo` | Road details panel, from the server's `/api/explain` or (static site) the worker's `explainRoad`; waits for a result, ignores stale replies, escapes the road name. | **High**: OSM road names into HTML. |
 | `leg` / `pct` (in `showInfo`) | One route leg's details (escaped names, numeric values). | Medium |
 | `setPanelOpen` (in `init`) | Collapses or opens the settings panel (body class `panelClosed`), resizes the map, remembers the choice in `localStorage`. The saved state (else closed below 700 px wide) is applied before the map is created, so the first view fits. | None |
-| `isMobile` / `mobileGate` | Phones and tablets: a notice (not optimized for mobile, about 180 MB) that holds back the map and all data until Continue. | None |
+| `isMobile` / `mobileGate` | Phones and tablets: a notice (not optimized for mobile, about 70 MB) that holds back the map and all data until Continue. | None |
 | `init` | Opens on the contiguous US (keeping the key's width clear where there's room) with the 2026 Model Y Long Range AWD as the default car (matched by make and model, else that model's newest year), unless saved settings say otherwise. Builds the map on OpenFreeMap's dark style (its host is in the CSP), adds the hill shading under the basemap's roads and labels, brightens place names, credits the road data (linked to OpenStreetMap's copyright page and `licenses.html`), loads data, keeps only well-formed tile tiers, restores saved settings (panel inputs only, plain values, a start point inside the map), hides trip start on the static site and the highways-only build (`chunks.json` `highways`), wires the controls. | **Medium**: restores untrusted saved state. |
 | `setKeyOpen` / `showZoom` / `set` / `setMode` / `okTier` / `plain` (in `init`) | Legend toggle, zoom label, input setter, weather mode buttons, tile-tier check, plain-value filter. | Low |

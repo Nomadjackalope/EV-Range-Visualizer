@@ -105,6 +105,10 @@ body.doc { height: auto; overflow: auto; }
 #key:not(.open) .chev { transform: rotate(-135deg) translate(-2px, -2px); }
 #key:not(.open) .keyToggle { padding: 9px 10px; gap: 10px; }
 #key:not(.open) .keyZoom { padding: 5px 6px; }
+/* a narrow screen: the open settings panel takes nearly all of it, so the key and details wait until it closes */
+@media (max-width: 700px) {
+  body:not(.panelClosed) #rightStack { display: none; }
+}
 
 #info { position: relative; width: 330px; min-height: 0; flex: 0 1 auto; overflow-y: auto;
   background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px;

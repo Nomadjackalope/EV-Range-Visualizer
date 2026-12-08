@@ -20,7 +20,8 @@ const read = (parts) => {
 };
 let t = Date.now();
 const D = { sizes: manifest.sizes };
-for (const [name, a] of Object.entries(manifest.arrays)) D[name] = C.typed(read(a.parts), a.type, a.n);
+for (const [name, a] of Object.entries(manifest.arrays)) D[name] = C.decodeArray(read(a.parts), a);
+C.addDownArcs(D);
 const stations = JSON.parse(Buffer.from(read(manifest.files['stations.json'].parts)).toString('utf8'));
 console.log(`loaded in ${Date.now() - t} ms`);
 fs.mkdirSync(outDir, { recursive: true });

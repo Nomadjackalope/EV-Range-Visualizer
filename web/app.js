@@ -222,7 +222,9 @@ async function loadGeom() {
   const mb = (x) => (x / 1e6).toFixed(0);
   const progress = (got, total) => { $('loading').textContent = `Loading road network… ${mb(got)} of ${mb(total)} MB`; };
   let buf;
-  if (STATIC) {
+  if (STATIC && STATIC.geom) {
+    buf = await staticGeom(progress);
+  } else if (STATIC) {                     // an export from before the geometry went out as arrays
     const u8 = await staticFile('geom.bin', progress);
     buf = u8.byteOffset === 0 && u8.byteLength === u8.buffer.byteLength ? u8.buffer : u8.slice().buffer;
   } else {
@@ -342,13 +344,6 @@ function showProgress(text, pct) {
 }
 function hideProgress() { $('progress').hidden = true; }
 
-function makeLayerData(g, from, to) {
-  const v0 = g.starts[from], v1 = g.starts[to];
-  const starts = new Uint32Array(to - from + 1);
-  for (let i = from; i <= to; i++) starts[i - from] = g.starts[i] - v0;
-  return { from, to, v0, v1, starts, pos: g.pos.subarray(v0 * 2, v1 * 2), colors: new Uint8Array((v1 - v0) * 4), version: 0 };
-}
-
 // deck.gl rebuilds a layer's GPU buffers (path tessellation of every vertex) whenever `data` is a new
 // object, so each road layer keeps one data object for its lifetime. A recolor swaps in a new color
 // buffer, which deck uploads on its own without re-tessellating the paths.
@@ -358,12 +353,12 @@ function layerData(ld) {
 }
 
 function paint(ld) {
-  const { starts, from } = ld;
+  const { starts, from, ids } = ld;         // ids: the road piece of each line, when they aren't from, from + 1, ...
   const colors = new Uint8Array(ld.colors.length);
   const n = starts.length - 1;
   const lut = lastMeta?.start ? LUT_TRIP : LUT;
   for (let i = 0; i < n; i++) {
-    const c = codes ? codes[from + i] : 255;
+    const c = codes ? codes[ids ? ids[i] : from + i] : 255;
     const o = c * 4, r = lut[o], gg = lut[o + 1], b = lut[o + 2], a = codes ? lut[o + 3] : 60;
     for (let k = starts[i] * 4, e = starts[i + 1] * 4; k < e; k += 4) {
       colors[k] = r; colors[k + 1] = gg; colors[k + 2] = b; colors[k + 3] = a;
@@ -530,6 +525,54 @@ async function staticFile(name, onProgress) {
   return fetchParts('data/', f.parts, (n) => { got += n; if (onProgress) onProgress(got, total); });
 }
 
+// The static site's road lines, put back into a geometry file (see parseGeom) from the arrays the export
+// stores them as (pipeline/export_static.py geom_arrays): every line runs from its road piece's first node
+// to its second, so the file holds the node positions (whole numbers of `step` degrees), how many vertices
+// each line has in between (`more`) and those vertices as steps from the vertex before. The pieces' nodes
+// (r_u, r_v) are the worker's routing arrays, read here from the browser's cache or downloaded with it.
+async function staticGeom(onProgress) {
+  const G = STATIC.geom, R = STATIC.arrays;
+  const want = { node_x: G.arrays.node_x, node_y: G.arrays.node_y, more: G.arrays.more, in_x: G.arrays.in_x,
+    in_y: G.arrays.in_y, r_u: R.r_u, r_v: R.r_v };
+  const step = G.step, extra = G.extra;
+  if (Object.values(want).some((a) => !a) || !(step > 0 && step < 1) || !Array.isArray(extra)) {
+    throw new Error('the geometry description is incomplete');
+  }
+  const total = Object.values(want).reduce((n, a) => n + a.parts.reduce((m, p) => m + p[1], 0), 0);
+  let got = 0;
+  const A = {};
+  await Promise.all(Object.entries(want).map(async ([name, a]) => {
+    A[name] = decodeArray(await fetchParts('data/', a.parts, (n) => { got += n; if (onProgress) onProgress(got, total); }), a);
+  }));
+  const { node_x: nx, node_y: ny, more, in_x: ix, in_y: iy, r_u: ru, r_v: rv } = A;
+  const E = ru.length, N = nx.length;
+  let V = 2 * E;
+  for (let i = 0; i < more.length; i++) V += more[i];
+  if (rv.length !== E || more.length !== E || ny.length !== N || ix.length !== V - 2 * E || iy.length !== ix.length) {
+    throw new Error('the geometry arrays do not match each other');
+  }
+  const hdr = [E, V, ...extra];
+  const sOff = 4 + hdr.length * 4, pOff = sOff + (E + 1) * 4;
+  const buf = new ArrayBuffer(pOff + V * 8);
+  new Uint32Array(buf, 0, 1 + hdr.length).set([hdr.length, ...hdr]);
+  const starts = new Uint32Array(buf, sOff, E + 1), pos = new Float32Array(buf, pOff, V * 2);
+  let v = 0, k = 0;
+  for (let i = 0; i < E; i++) {
+    const a = ru[i], b = rv[i];
+    if (!(a >= 0 && a < N && b >= 0 && b < N)) throw new Error('a road piece ends at an unknown node');
+    starts[i] = v;
+    let x = nx[a], y = ny[a];
+    pos[2 * v] = x * step; pos[2 * v + 1] = y * step; v++;
+    for (let j = more[i]; j > 0; j--, k++, v++) {
+      x += ix[k]; y += iy[k];
+      pos[2 * v] = x * step; pos[2 * v + 1] = y * step;
+    }
+    pos[2 * v] = nx[b] * step; pos[2 * v + 1] = ny[b] * step; v++;
+  }
+  starts[E] = v;
+  return buf;
+}
+
 function startWorker() {
   worker = new Worker('worker.js');
   workerReady = new Promise((resolve, reject) => {
@@ -595,7 +638,7 @@ async function compute() {
     hideProgress();
     codes = null;
     lastMeta = null;
-    paint(majorData);
+    paintRoads();
     chunks.forEach(paint);
     renderLegend();
     closeInfo();
@@ -676,7 +719,7 @@ function applyResult(buf, isPreview, forStart) {
     start.lon = meta.start.lon; start.lat = meta.start.lat; start.road = meta.start.road ?? '';
   }
   if (!isPreview) updateStartNote();
-  paint(majorData);
+  paintRoads();
   if (!isPreview) dropOffscreenTiles();
   chunks.forEach(paint);
   renderLegend();
@@ -708,7 +751,7 @@ function renderLegend() {
 }
 
 // ------------------------------------------------------------------ map + layers
-let majorData, minorData, infoEdge = null;
+let infoEdge = null;
 
 // charger markers: rebuilt only when the scenario, the zoom band, the toggle or the exclusions change
 let stCache = { key: null, data: [] };
@@ -721,6 +764,186 @@ function stationData(z) {
   const data = !showSt ? [] : stations.filter((s, i) => excluded.has(s.id) || (activeSet.has(i) && (z >= 7 || activeSet.get(i).level === 'dc')));
   stCache = { key, data };
   return data;
+}
+
+// ------------------------------------------------------------------ drawing the highways
+// One deck.gl layer of every road piece (2.8 million lines for the US and Canada) makes the GPU work
+// through all of them for every frame, whatever the zoom. A desktop card does that in a few milliseconds;
+// a phone can't, so panning stutters. So the highways are drawn in pieces, and only what's on screen
+// costs anything:
+//   zoomed in (LITE_DETAIL_ZOOM and up)  the real lines, split into LITE_TILE_DEG tiles: only the tiles in
+//                                        view are layers, each built when it first comes into view
+//   zoomed out                           an overview: the map is cut into a grid (LITE_LODS[].cell degrees,
+//                                        finer as you zoom in) and every road piece that crosses from one
+//                                        cell to another becomes a straight line between the two cell
+//                                        centers. Lines that fall on each other are drawn once, with the
+//                                        worst battery margin among them, so a risky stretch never
+//                                        disappears behind a comfortable one. Pieces inside one cell are
+//                                        smaller than a pixel or two at these zooms and aren't drawn.
+let lite = null, liteGen = 0;
+const LITE_TILE_DEG = 2, LITE_DETAIL_ZOOM = 6.5, LITE_TILE_PAD = 0.06;
+// overviews: grid cell in degrees, used below this zoom, drawn in tiles this many degrees wide
+const LITE_LODS = [{ cell: 0.04, below: 4.5, tile: 30 }, { cell: 0.01, below: LITE_DETAIL_ZOOM, tile: 4 }];
+const LITE_MAX_PIXEL_RATIO = 2;
+
+// a grid overview of the roads: {cell, below, n lines, seg (road piece -> line, or -1), tiles: [{from, to,
+// box, data (one LineLayer's)}]}
+function liteOverview(g, cell, below, tileDeg) {
+  const { E, starts, pos } = g;
+  const W = Math.ceil(360 / cell) + 1;
+  const cellOf = (v) => Math.floor((pos[2 * v] + 180) / cell) + W * Math.floor((pos[2 * v + 1] + 90) / cell);
+  const a = new Int32Array(E), b = new Int32Array(E);
+  let crossing = 0;
+  for (let i = 0; i < E; i++) {
+    const x = cellOf(starts[i]), y = cellOf(starts[i + 1] - 1);
+    a[i] = Math.min(x, y); b[i] = Math.max(x, y);
+    if (x !== y) crossing++;
+  }
+  // (cell, cell) -> line: a hash table in typed arrays (a Map this size would take several times the memory)
+  let cap = 1024;
+  while (cap < crossing * 2) cap *= 2;
+  const mask = cap - 1, slot = new Int32Array(cap).fill(-1);
+  const seg = new Int32Array(E).fill(-1), la = new Int32Array(crossing), lb = new Int32Array(crossing);
+  let n = 0;
+  for (let i = 0; i < E; i++) {
+    const x = a[i], y = b[i];
+    if (x === y) continue;
+    let h = (Math.imul(x, 0x9e3779b1) ^ Math.imul(y, 0x85ebca6b)) & mask;
+    for (;;) {
+      const s = slot[h];
+      if (s < 0) { slot[h] = n; la[n] = x; lb[n] = y; seg[i] = n++; break; }
+      if (la[s] === x && lb[s] === y) { seg[i] = s; break; }
+      h = (h + 1) & mask;
+    }
+  }
+  // the lines grouped by the tile their first end is in, so each tile is one stretch of the arrays and a
+  // layer of its own, drawn only when it is in view
+  const lon = (c) => (c % W + 0.5) * cell - 180, lat = (c) => (Math.floor(c / W) + 0.5) * cell - 90;
+  const tkey = new Int32Array(n), count = new Map();
+  for (let j = 0; j < n; j++) {
+    const k = Math.floor((lon(la[j]) + 180) / tileDeg) * 1000 + Math.floor((lat(la[j]) + 90) / tileDeg);
+    tkey[j] = k;
+    count.set(k, (count.get(k) || 0) + 1);
+  }
+  const src = new Float32Array(n * 2), dst = new Float32Array(n * 2), tiles = [], next = new Map();
+  let at = 0;
+  for (const [k, c] of count) {
+    const x = Math.floor(k / 1000) * tileDeg - 180, y = (k % 1000) * tileDeg - 90, p = 2 * cell + LITE_TILE_PAD;
+    const t = { key: k, from: at, to: at + c, box: [x - p, y - p, x + tileDeg + p, y + tileDeg + p] };
+    t.data = { length: c, attributes: {
+      getSourcePosition: { value: src.subarray(2 * t.from, 2 * t.to), size: 2 },
+      getTargetPosition: { value: dst.subarray(2 * t.from, 2 * t.to), size: 2 }, getColor: null } };
+    tiles.push(t);
+    next.set(k, at);
+    at += c;
+  }
+  const place = new Int32Array(n);            // line -> its place in tile order
+  for (let j = 0; j < n; j++) {
+    const o = next.get(tkey[j]);
+    next.set(tkey[j], o + 1);
+    place[j] = o;
+    src[2 * o] = lon(la[j]); src[2 * o + 1] = lat(la[j]);
+    dst[2 * o] = lon(lb[j]); dst[2 * o + 1] = lat(lb[j]);
+  }
+  for (let i = 0; i < E; i++) if (seg[i] >= 0) seg[i] = place[seg[i]];
+  return { cell, below, n, seg, tiles, gen: -1, version: 0 };
+}
+
+// color an overview: each line takes the worst code of its road pieces. On the map that is can't reach,
+// then the smallest margin; on a trip, roads out of reach have no color, so the smallest margin comes first
+function paintOverview(lod) {
+  const { n, seg } = lod, E = seg.length;
+  const trip = !!lastMeta?.start, lut = trip ? LUT_TRIP : LUT;
+  const rank = new Uint16Array(256);
+  for (let c = 0; c < 256; c++) rank[c] = c === 254 ? (trip ? 400 : 0) : c === 255 ? 500 : c + 1;
+  const worst = new Uint8Array(n).fill(255);
+  if (codes) {
+    for (let i = 0; i < E; i++) {
+      const j = seg[i];
+      if (j >= 0 && rank[codes[i]] < rank[worst[j]]) worst[j] = codes[i];
+    }
+  }
+  const colors = new Uint8Array(n * 4);
+  for (let j = 0; j < n; j++) {
+    const o = worst[j] * 4;
+    colors[4 * j] = lut[o]; colors[4 * j + 1] = lut[o + 1]; colors[4 * j + 2] = lut[o + 2]; colors[4 * j + 3] = codes ? lut[o + 3] : 60;
+  }
+  for (const t of lod.tiles) t.data.attributes.getColor = { value: colors.subarray(4 * t.from, 4 * t.to), size: 4 };
+  lod.gen = liteGen;
+  lod.version++;
+}
+
+function buildLite(g) {
+  const { E, starts, pos } = g, d = LITE_TILE_DEG;
+  // road pieces by the tile their first point is in
+  const key = new Int32Array(E), count = new Map();
+  for (let i = 0; i < E; i++) {
+    const v = starts[i];
+    const k = Math.floor((pos[2 * v] + 180) / d) * 1000 + Math.floor((pos[2 * v + 1] + 90) / d);
+    key[i] = k;
+    count.set(k, (count.get(k) || 0) + 1);
+  }
+  const tiles = new Map();
+  for (const [k, n] of count) {
+    const x = Math.floor(k / 1000) * d - 180, y = (k % 1000) * d - 90, p = LITE_TILE_PAD;   // pieces reach a little past the tile
+    tiles.set(k, { ids: new Int32Array(n), n: 0, ld: null, box: [x - p, y - p, x + d + p, y + d + p] });
+  }
+  for (let i = 0; i < E; i++) { const t = tiles.get(key[i]); t.ids[t.n++] = i; }
+  return { tiles, lods: LITE_LODS.map((l) => liteOverview(g, l.cell, l.below, l.tile)) };
+}
+
+// a tile's lines, copied out of the geometry the first time the tile is drawn
+function liteTileData(t) {
+  if (!t.ld) {
+    const { starts, pos } = geom, ids = t.ids, n = ids.length;
+    const st = new Uint32Array(n + 1);
+    for (let i = 0; i < n; i++) st[i + 1] = st[i] + starts[ids[i] + 1] - starts[ids[i]];
+    const p = new Float32Array(st[n] * 2);
+    for (let i = 0; i < n; i++) p.set(pos.subarray(starts[ids[i]] * 2, starts[ids[i] + 1] * 2), st[i] * 2);
+    t.ld = { ids, from: 0, starts: st, pos: p, colors: new Uint8Array(st[n] * 4), version: 0, gen: -1 };
+  }
+  if (t.ld.gen !== liteGen) { paint(t.ld); t.ld.gen = liteGen; }
+  return t.ld;
+}
+
+// the highway layers for the current view
+function liteLayers(z) {
+  const lod = lite.lods.find((l) => z < l.below);
+  if (lod) {
+    for (const t of lite.tiles.values()) t.ld = null;      // the detail tiles aren't needed at this zoom
+    if (lod.gen !== liteGen) paintOverview(lod);
+    const view = viewBox(0.2);
+    return lod.tiles.filter((t) => hits(t.box, view)).map((t) => new deck.LineLayer({
+      id: `overview-${lod.cell}-${t.key}`, data: t.data, widthUnits: 'pixels', getWidth: 2, widthMinPixels: 1.5,
+      pickable: true, updateTriggers: { getColor: lod.version }, onClick: liteClick,
+    }));
+  }
+  const near = viewBox(0.2), keep = viewBox(1), out = [];
+  for (const [k, t] of lite.tiles) {
+    if (hits(t.box, near)) {
+      const ld = liteTileData(t);
+      out.push(new deck.PathLayer({
+        id: 'road-' + k, data: layerData(ld), _pathType: 'open', widthUnits: 'pixels', getWidth: 2.2, widthMinPixels: 1.5,
+        pickable: true, autoHighlight: true, highlightColor: [255, 255, 255, 220],
+        updateTriggers: { getColor: ld.version }, onClick: (info) => roadClick(info, ld),
+      }));
+    } else if (!hits(t.box, keep)) t.ld = null;
+  }
+  return out;
+}
+
+// a tap on the overview: the details of the nearest real road piece, if one is close to the tap
+function liteClick(info) {
+  if (picking) { setStart(info.coordinate[0], info.coordinate[1]); return true; }
+  if (Date.now() - pickedAt < 400) return true;
+  const s = snapStart(info.coordinate[0], info.coordinate[1]);
+  if (s && s.miles < 30) showInfo(s.piece);
+  return true;
+}
+
+// every highway recolored (a new result, new key colors, or nothing to show)
+function paintRoads() {
+  liteGen++;                                 // the tiles and overviews repaint when they are next drawn
 }
 
 function render() {
@@ -743,12 +966,7 @@ function render() {
         onClick: (info) => roadClick(info, ld),
       });
     }),
-    new deck.PathLayer({
-      id: 'major', data: layerData(majorData),
-      _pathType: 'open', widthUnits: 'pixels', getWidth: 2.2, widthMinPixels: 1.5, pickable: true, autoHighlight: true,
-      highlightColor: [255, 255, 255, 220], updateTriggers: { getColor: majorData.version },
-      onClick: (info) => roadClick(info, majorData),
-    }),
+    ...liteLayers(z),
     new deck.PathLayer({
       id: 'route', data: selectedPaths, getPath: (d) => d.coords, getColor: (d) => d.color,
       widthUnits: 'pixels', getWidth: 6, capRounded: true, jointRounded: true,
@@ -783,7 +1001,7 @@ function render() {
 function roadClick(info, ld) {
   if (picking) { setStart(info.coordinate[0], info.coordinate[1]); return true; }
   if (Date.now() - pickedAt < 400) return true;
-  showInfo(ld.from + info.index);
+  showInfo(ld.ids ? ld.ids[info.index] : ld.from + info.index);
   return true;
 }
 
@@ -1183,7 +1401,7 @@ function closeScreenshot() {
 
 // ------------------------------------------------------------------ init
 // Phones and tablets (a touch screen no wider than a tablet, or a mobile browser): the page is built for a
-// desktop and the static site downloads about 180 MB, so say so first; nothing loads until Continue.
+// desktop and the static site downloads about 70 MB, so say so first; nothing loads until Continue.
 function isMobile() {
   if (navigator.userAgentData?.mobile || /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) return true;
   return matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 1024;
@@ -1210,7 +1428,7 @@ function showKeyColors() {
 }
 function recolor() {
   buildLuts();
-  if (majorData) { paint(majorData); chunks.forEach(paint); render(); }
+  if (lite) { paintRoads(); chunks.forEach(paint); render(); }
   renderLegend();
   if (infoEdge != null) showInfo(infoEdge);
   showKeyColors();
@@ -1251,8 +1469,11 @@ async function init() {
   kgMode = sm === 'lb' || sm === 'kg' ? sm === 'kg' : metric;   // weight follows distance until chosen
   const mapW = $('map').clientWidth, keyW = $('key').offsetWidth;
   const startPad = { top: 20, bottom: 20, left: 20, right: mapW > 3 * keyW ? keyW + 30 : 20 };
+  // a phone's screen has 3 or more device pixels per CSS pixel: drawing at 2 looks the same and is far less work
+  const pixelRatio = Math.min(devicePixelRatio || 1, LITE_MAX_PIXEL_RATIO);
   map = new maplibregl.Map({
     container: 'map',
+    pixelRatio,
     style: BASEMAP_STYLE,
     bounds: START_VIEW, fitBoundsOptions: { padding: startPad }, maxBounds: MAP_BOUNDS,
     // the colored roads are OpenStreetMap data too (the basemap credits its own copy)
@@ -1310,7 +1531,8 @@ async function init() {
   showZoom();
   scaleCtl = new maplibregl.ScaleControl({ unit: metric ? 'metric' : 'imperial' });
   map.addControl(scaleCtl, 'bottom-left');
-  deckOverlay = new deck.MapboxOverlay({ interleaved: false, layers: [], pickingRadius: 8,
+  deckOverlay = new deck.MapboxOverlay({ interleaved: false, layers: [], pickingRadius: isMobile() ? 14 : 8,
+    useDevicePixels: pixelRatio,
     getTooltip: ({ object, layer }) => layer?.id === 'stations' && object ? { html: stationHtml(object, activeSet.get(object._i)?.level) } : null });
   map.addControl(deckOverlay);
 
@@ -1349,7 +1571,7 @@ async function init() {
   let moveT = 0;
   map.on('move', () => { const t = performance.now(); if (t - moveT > 200) { moveT = t; updateChunks(); } });
   map.on('moveend', updateChunks);
-  majorData = makeLayerData(geom, 0, geom.E);
+  lite = buildLite(geom);                  // the highways, in tiles: see liteLayers
   $('loading').hidden = true;
   map.resize();
 
@@ -1447,7 +1669,7 @@ async function init() {
   // the tab as last left (older saves only had the "Start from a specific point" box)
   setTripMode(saved?.tMode === 'start' || (saved && !saved.tMode && saved.tStartOn === true) ? 'start' : 'map');
   updateStartNote();
-  paint(majorData);
+  paintRoads();
   render();
   updateChunks();
   schedule();   // the vehicle setup above already scheduled one; this just makes sure

@@ -3,8 +3,9 @@
     python pipeline/export_static.py     (first)
     python pipeline/check_static.py      needs Node.js (https://nodejs.org) on the PATH
 
-Computes a set of scenarios with the server's model (data/build_highways/) and with web/compute.js under
-Node on the exported files (data/static/data/), then compares the color code of every road piece, the
+Computes a set of scenarios with the server's model (data/build_highways/, given the same rounded lengths,
+climbs and temperatures the export stores) and with web/compute.js under Node on the exported files
+(data/static/data/), then compares the color code of every road piece, the
 miles per legend tier and the list of chargers that count. Some scenarios are trips from a start point. For
 a sample of road pieces it also compares what a click shows (the server's explain and the browser's
 explainRoad): the margin and arrival battery, the energy of the route in and out within ROUTE_KWH (the two
@@ -27,6 +28,9 @@ sys.path.insert(0, str(ROOT))
 from evmap.jobs import Job  # noqa: E402
 from evmap.model import Model  # noqa: E402
 from evmap.scenario import ScenarioError, validate  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from export_static import round_inputs  # noqa: E402
 
 ROUTE_PIECES = 60                 # road pieces per scenario whose routes are compared
 ROUTE_KWH = 0.1                   # kWh: rounding (the server rounds a charger's start to 0.1) and float32 sums
@@ -132,6 +136,9 @@ def main():
         tmp = Path(tmp)
         model = Model(BUILD)
         model.wait_ready()          # the browser uses the shortcut hierarchy, so the server must too
+        # the static data rounds lengths, climbs and temperatures (export_static.LEN_STEP and the others):
+        # the server model gets the same rounded values, so every color must still match exactly
+        round_inputs(model, np.load(BUILD / "graph.npz", allow_pickle=False))
         # the page puts a trip's start on the road graph itself: give the browser the server's snapped node
         js_scenarios = copy.deepcopy(scenarios)
         for sc in js_scenarios:

@@ -26,7 +26,8 @@
 
 const M_PER_MI = 1609.344;
 const UNKNOWN_KW = { dc: 50.0, l2: 7.2, l1: 1.4 };   // evmap/model.py UNKNOWN_KW
-const ARRAY_TYPES = { i32: Int32Array, f32: Float32Array, f64: Float64Array, u8: Uint8Array };
+const ARRAY_TYPES = { i8: Int8Array, u8: Uint8Array, i16: Int16Array, u16: Uint16Array, i32: Int32Array,
+  f32: Float32Array, f64: Float64Array };
 
 class ScenarioError extends Error {}
 
@@ -72,8 +73,77 @@ async function loadArrays(base, manifest, onProgress) {
   const D = { sizes: manifest.sizes };
   await Promise.all(entries.map(async ([name, a]) => {
     const u8 = await fetchParts(base, a.parts, (n) => { got += n; if (onProgress) onProgress(got, total); });
-    D[name] = typed(u8, a.type, a.n);
+    D[name] = decodeArray(u8, a);
   }));
+  return addDownArcs(D);
+}
+
+// One manifest array from its downloaded bytes (pipeline/export_static.py write_array). The export stores
+// some arrays in a form that compresses better, undone here in this order:
+//   shuffle  the bytes are grouped by place (every element's first byte, then every second byte, ...)
+//   delta    each element is the difference from the one before
+//   months   temperatures, [24 rows of `months` cells]: each monthly mean is the difference from the month
+//            before, each monthly low (rows 12-23) the difference from the same month's mean
+//   store    the type stored, when it isn't `type`; with scale, the value is float32(stored * scale)
+// The bytes belong to the caller no longer: they may be changed in place.
+function decodeArray(u8, a) {
+  const S = ARRAY_TYPES[a.store || a.type], n = a.n;
+  if (!S || !ARRAY_TYPES[a.type]) throw new Error(`unknown array type ${a.store || a.type}`);
+  const w = S.BYTES_PER_ELEMENT;
+  if (!Number.isInteger(n) || n < 0 || u8.length !== n * w) {
+    throw new Error(`array size ${u8.length} doesn't match ${n} × ${a.store || a.type}`);
+  }
+  if (a.shuffle && w > 1) {
+    const out = new Uint8Array(n * w);
+    for (let b = 0; b < w; b++) {
+      const src = u8.subarray(b * n, (b + 1) * n);
+      for (let i = 0, o = b; i < n; i++, o += w) out[o] = src[i];
+    }
+    u8 = out;
+  }
+  const s = typed(u8, a.store || a.type, n);
+  if (a.delta) for (let i = 1; i < n; i++) s[i] += s[i - 1];        // wraps around like the export's
+  if (a.months != null) {
+    const c = a.months;
+    if (!Number.isInteger(c) || c < 1 || n !== 24 * c) throw new Error('the temperature array has the wrong size');
+    for (let i = c; i < 12 * c; i++) s[i] += s[i - c];
+    for (let i = 12 * c; i < n; i++) s[i] += s[i - 12 * c];
+  }
+  if (a.scale == null && (a.store || a.type) === a.type) return s;
+  const scale = a.scale == null ? 1 : a.scale;
+  if (!Number.isFinite(scale)) throw new Error('the array scale is not a number');
+  const out = new ARRAY_TYPES[a.type](n);
+  for (let i = 0; i < n; i++) out[i] = s[i] * scale;
+  return out;
+}
+
+// The downward half of the shortcut hierarchy, rebuilt from the upward arcs so it needn't be downloaded
+// (evmap/cch.py _down_csr): for each node its lower neighbors, ascending (down_tail), with the up arc
+// each one is (down_arc), and up2down, the place of every up arc in that order. Data exported before
+// this was added carries the four arrays, which are kept as they are.
+function addDownArcs(D) {
+  if (D.down_first && D.down_tail && D.down_arc && D.up2down) return D;
+  const { up_first, up_head } = D;
+  const n = up_first.length - 1, m = up_head.length;
+  if (n < 0 || up_first[n] !== m) throw new Error('the shortcut arrays do not match');
+  const first = new Int32Array(n + 1);
+  for (let a = 0; a < m; a++) {
+    const y = up_head[a];
+    if (!(y >= 0 && y < n)) throw new Error('the shortcut arrays do not match');
+    first[y + 1]++;
+  }
+  for (let i = 0; i < n; i++) first[i + 1] += first[i];
+  const next = first.slice(0, n);
+  const tail = new Int32Array(m), arc = new Int32Array(m), up2down = new Int32Array(m);
+  for (let x = 0; x < n; x++) {
+    for (let a = up_first[x]; a < up_first[x + 1]; a++) {
+      const p = next[up_head[a]]++;
+      tail[p] = x;
+      arc[p] = a;
+      up2down[a] = p;
+    }
+  }
+  D.down_first = first; D.down_tail = tail; D.down_arc = arc; D.up2down = up2down;
   return D;
 }
 
@@ -1095,5 +1165,5 @@ function packResult(meta, code) {
 
 if (typeof module === 'object' && module.exports) {
   module.exports = { ScenarioError, validate, activeStations, edgeEnergy, chainWeights, customize, query, expandMap,
-    colorMap, computeMap, explainRoad, packResult, typed };
+    colorMap, computeMap, explainRoad, packResult, typed, decodeArray, addDownArcs };
 }
